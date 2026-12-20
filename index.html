@@ -518,36 +518,62 @@
     document.getElementById('btnCam').classList.add('oculto');
     document.getElementById('ayudaCam').textContent = motivo;
   }
-  var zxLive = null;
+  var camStream = null, camTimer = null, camFrame = document.createElement('canvas'), camOcupado = false;
+  function cerrarCamara() {
+    if (camTimer) { clearTimeout(camTimer); camTimer = null; }
+    if (camStream) { camStream.getTracks().forEach(function (t) { t.stop(); }); camStream = null; }
+    document.getElementById('lector').innerHTML = '';
+    window.__camaraActiva = false;
+    document.getElementById('btnCam').textContent = '🎥 Cámara en vivo (continua)';
+  }
+  function planCuadro(fr) {
+    var plan = [];
+    try { localizar(fr).slice(0, 2).forEach(function (c) { plan.push([c.reg, 1, c.rot, true], [c.reg, 2, c.rot]); }); } catch (e) {}
+    var banda = [0.03, 0.28, 0.94, 0.44], bandaV = [0.28, 0.03, 0.44, 0.94];
+    plan.push([banda, 1, 0], [banda, 2, 0, true], [[0, 0, 1, 1], 1, 0], [bandaV, 2, 90], [[0, 0, 1, 1], 1, 90], [banda, 1, 180]);
+    return plan;
+  }
+  function leerCuadro() {
+    camTimer = null;
+    if (!camStream) return;
+    var v = document.getElementById('vidLive');
+    if (!v || !v.videoWidth || camOcupado) { camTimer = setTimeout(leerCuadro, 250); return; }
+    camOcupado = true;
+    camFrame.width = v.videoWidth; camFrame.height = v.videoHeight;
+    camFrame.getContext('2d', { willReadFrequently: true }).drawImage(v, 0, 0);
+    var plan = planCuadro(camFrame), hallado = null;
+    for (var k = 0; k < plan.length && !hallado; k++) {
+      var p = plan[k];
+      var r = decodificar(dibujar(camFrame, p[0], p[1], p[2], p[3]));
+      if (r && esFuerte(r.texto)) hallado = r;
+    }
+    camOcupado = false;
+    if (hallado) lecturaCamara(hallado.texto);
+    if (camStream) camTimer = setTimeout(leerCuadro, hallado ? 600 : 120);
+  }
   function abrirCamara() {
     desbloquearAudio();
     var btn = document.getElementById('btnCam'), box = document.getElementById('lector');
-    if (zxLive) {
-      try { zxLive.reset(); } catch (e) {}
-      zxLive = null; box.innerHTML = ''; window.__camaraActiva = false;
-      btn.textContent = '🎥 Cámara en vivo (continua)';
-      return;
-    }
-    var Z = window.ZXing;
-    if (!Z || !Z.BrowserMultiFormatReader) { mostrar({ color: 'rojo', titulo: 'No cargó el lector', detalle: 'Revisá internet. Podés tipear el número.' }); return; }
+    if (camStream) { cerrarCamara(); return; }
+    if (!zx()) { mostrar({ color: 'rojo', titulo: 'No cargó el lector', detalle: 'Revisá internet. Podés tipear el número.' }); return; }
     box.innerHTML = '<div style="position:relative">' +
       '<video id="vidLive" playsinline muted autoplay style="width:100%;height:320px;object-fit:cover;display:block;border-radius:12px;background:#000"></video>' +
-      '<div style="position:absolute;left:6%;right:6%;top:42%;height:70px;border:3px solid #22c55e;border-radius:10px;pointer-events:none"></div>' +
-      '<div style="position:absolute;left:0;right:0;bottom:8px;text-align:center;color:#fff;font-size:14px;text-shadow:0 1px 3px #000">Poné el código de barras dentro del recuadro verde</div></div>';
-    var F = Z.BarcodeFormat, hints = new Map();
-    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [F.CODE_128, F.EAN_13, F.EAN_8, F.CODE_39, F.ITF, F.UPC_A, F.QR_CODE]);
-    hints.set(Z.DecodeHintType.TRY_HARDER, true);
-    zxLive = new Z.BrowserMultiFormatReader(hints, 200);
-    var cons = { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } };
+      '<div style="position:absolute;left:4%;right:4%;top:30%;height:40%;border:3px solid #22c55e;border-radius:10px;pointer-events:none"></div>' +
+      '<div style="position:absolute;left:0;right:0;bottom:8px;text-align:center;color:#fff;font-size:14px;text-shadow:0 1px 3px #000">Código de barras dentro del recuadro, a 10–15 cm</div></div>';
     btn.textContent = 'Abriendo cámara…';
-    zxLive.decodeFromConstraints(cons, 'vidLive', function (res) { if (res) lecturaCamara(res.getText()); })
-      .then(function () {
+    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } })
+      .then(function (st) {
+        camStream = st;
+        var v = document.getElementById('vidLive'); v.srcObject = st;
+        var pl = v.play(); if (pl && pl.catch) pl.catch(function () {});
+        try { var tr = st.getVideoTracks()[0], cap = tr.getCapabilities ? tr.getCapabilities() : {};
+              if (cap.focusMode && cap.focusMode.indexOf('continuous') >= 0) tr.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
         btn.textContent = '■ Cerrar cámara'; window.__camaraActiva = true;
         try { box.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+        camTimer = setTimeout(leerCuadro, 400);
       })
       .catch(function (e) {
-        try { zxLive.reset(); } catch (x) {}
-        zxLive = null; box.innerHTML = ''; btn.textContent = '🎥 Cámara en vivo (continua)';
+        cerrarCamara();
         var m = String(e && ((e.name || '') + ' ' + (e.message || e)));
         mostrar({ color: 'rojo', titulo: 'No se pudo abrir la cámara en vivo', detalle: 'Revisá el permiso de cámara de Safari. (' + m + ')' });
       });
