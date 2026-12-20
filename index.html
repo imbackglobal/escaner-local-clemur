@@ -44,6 +44,12 @@
   #resultado.rojo { background:var(--rojo); display:block; }
   #resultado.amarillo { background:var(--amarillo); color:#111; display:block; }
   #resultado.gris { background:var(--gris); display:block; }
+  /* v3: CANCELADA / ES ENVÍO = rojo fuerte que late; ENTREGADO ANTES = azul */
+  #resultado.alerta { background:#b00000; display:block; border:6px solid #ffeb3b; animation:latido .6s ease-in-out 4; }
+  #resultado.alerta h2 { font-size:30px; line-height:1.15; text-transform:uppercase; }
+  #resultado.azul { background:#1d4ed8; display:block; }
+  @keyframes latido { 50% { transform:scale(1.03); background:#ff1a1a; } }
+  .azl { color:#1d4ed8; font-weight:700; }
   #resultado h2 { margin:0 0 6px; font-size:22px; }
   #resultado .det { font-size:14px; opacity:.95; word-break:break-all; }
   .ficha { background:rgba(255,255,255,.18); border-radius:10px; padding:8px 10px; margin-top:8px; font-size:15px; }
@@ -176,13 +182,16 @@
   function sonar(color) {
     if (color === 'verde') tono(1200, 0.12);
     else if (color === 'amarillo') { tono(700, 0.1); setTimeout(function () { tono(700, 0.1); }, 160); }
+    else if (color === 'alerta') { tono(180, 0.32, 0.14); setTimeout(function () { tono(180, 0.32, 0.14); }, 420); }   // v3: doble pitido grave
+    else if (color === 'azul') { tono(900, 0.1); setTimeout(function () { tono(1300, 0.14); }, 140); }             // v3: dos tonos subiendo
     else tono(300, 0.45);
-    try { if (navigator.vibrate) navigator.vibrate(color === 'verde' ? 120 : [200, 100, 200]); } catch (e) {}
+    try { if (navigator.vibrate) navigator.vibrate(color === 'verde' ? 120 : color === 'alerta' ? [400, 150, 400] : [200, 100, 200]); } catch (e) {}
   }
   function destello(color) {
     var f = document.getElementById('flash');
-    f.style.background = color === 'verde' ? 'rgba(31,157,85,.45)' : color === 'rojo' ? 'rgba(214,69,69,.5)' : 'rgba(224,168,0,.45)';
-    f.style.opacity = 1; setTimeout(function () { f.style.opacity = 0; }, 350);
+    f.style.background = color === 'verde' ? 'rgba(31,157,85,.45)' : color === 'rojo' ? 'rgba(214,69,69,.5)' :
+                         color === 'alerta' ? 'rgba(176,0,0,.8)' : color === 'azul' ? 'rgba(29,78,216,.45)' : 'rgba(224,168,0,.45)';
+    f.style.opacity = 1; setTimeout(function () { f.style.opacity = 0; }, color === 'alerta' ? 900 : 350);
   }
 
   // ---------- Pantalla ----------
@@ -208,7 +217,7 @@
   function pintarHistorial(items) {
     var ul = document.getElementById('lista');
     ul.innerHTML = (items || []).map(function (i) {
-      var cls = /LISTO/.test(i.resultado) ? 'ok' : /NO ENCONTRADO|ERROR/.test(i.resultado) ? 'mal' : 'med';
+      var cls = /^CANCELADA|^ENVÍO|NO ENCONTRADO|ERROR/.test(i.resultado) ? 'mal' : /^ENTREGADO ANTES · (N\/S MARCADOS|YA MARCADO|PRUEBA)/.test(i.resultado) ? 'azl' : /LISTO/.test(i.resultado) ? 'ok' : 'med';
       return '<li>' + esc(i.hora) + ' · ' + esc(i.canal) + ' · ' + esc(i.codigo) + ' · fila ' + esc(i.fila || '-') +
         ' · <span class="' + cls + '">' + esc(i.resultado) + '</span></li>';
     }).join('') || '<li>Todavía no hay escaneos hoy.</li>';
