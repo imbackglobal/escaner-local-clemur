@@ -274,6 +274,7 @@
   function enfocar() {
     var a = document.activeElement;
     if (leyendoFoto) return;
+    if (window.__camaraActiva) return; // con la cámara abierta no se abre el teclado
     if (a && a !== inp && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== 'foto') return; // está escribiendo en otro campo
     try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); }
   }
@@ -517,28 +518,38 @@
     document.getElementById('btnCam').classList.add('oculto');
     document.getElementById('ayudaCam').textContent = motivo;
   }
+  var zxLive = null;
   function abrirCamara() {
     desbloquearAudio();
-    if (typeof Html5Qrcode === 'undefined') { mostrar({ color: 'rojo', titulo: 'No cargó el lector', detalle: 'Revisá internet. Podés tipear el número.' }); return; }
-    var btn = document.getElementById('btnCam');
-    if (lector && lector.isScanning) {
-      lector.stop().then(function () { btn.textContent = '🎥 Cámara en vivo (continua)'; });
+    var btn = document.getElementById('btnCam'), box = document.getElementById('lector');
+    if (zxLive) {
+      try { zxLive.reset(); } catch (e) {}
+      zxLive = null; box.innerHTML = ''; window.__camaraActiva = false;
+      btn.textContent = '🎥 Cámara en vivo (continua)';
       return;
     }
-    lector = lector || new Html5Qrcode('lector', { formatsToSupport: formatosVivo(), verbose: false,
-                                                    experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
-    lector.start({ facingMode: 'environment' },
-      { fps: 12, aspectRatio: 1.333,
-        qrbox: function (w, h) { return { width: Math.floor(w * 0.92), height: Math.floor(Math.min(h, w) * 0.6) }; },
-        videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } },
-      lecturaCamara, function () { /* cuadro sin lectura: normal */ })
-      .then(function () { btn.textContent = '■ Cerrar cámara'; window.__camaraActiva = true; })
+    var Z = window.ZXing;
+    if (!Z || !Z.BrowserMultiFormatReader) { mostrar({ color: 'rojo', titulo: 'No cargó el lector', detalle: 'Revisá internet. Podés tipear el número.' }); return; }
+    box.innerHTML = '<div style="position:relative">' +
+      '<video id="vidLive" playsinline muted autoplay style="width:100%;height:320px;object-fit:cover;display:block;border-radius:12px;background:#000"></video>' +
+      '<div style="position:absolute;left:6%;right:6%;top:42%;height:70px;border:3px solid #22c55e;border-radius:10px;pointer-events:none"></div>' +
+      '<div style="position:absolute;left:0;right:0;bottom:8px;text-align:center;color:#fff;font-size:14px;text-shadow:0 1px 3px #000">Poné el código de barras dentro del recuadro verde</div></div>';
+    var F = Z.BarcodeFormat, hints = new Map();
+    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [F.CODE_128, F.EAN_13, F.EAN_8, F.CODE_39, F.ITF, F.UPC_A, F.QR_CODE]);
+    hints.set(Z.DecodeHintType.TRY_HARDER, true);
+    zxLive = new Z.BrowserMultiFormatReader(hints, 200);
+    var cons = { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } };
+    btn.textContent = 'Abriendo cámara…';
+    zxLive.decodeFromConstraints(cons, 'vidLive', function (res) { if (res) lecturaCamara(res.getText()); })
+      .then(function () {
+        btn.textContent = '■ Cerrar cámara'; window.__camaraActiva = true;
+        try { box.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+      })
       .catch(function (e) {
+        try { zxLive.reset(); } catch (x) {}
+        zxLive = null; box.innerHTML = ''; btn.textContent = '🎥 Cámara en vivo (continua)';
         var m = String(e && ((e.name || '') + ' ' + (e.message || e)));
-        if (/NotAllowed|Permission|not allowed/i.test(m) && enGoogle) {
-          ocultarCamara('Acá la cámara en vivo no tiene permiso: usá «Sacar foto» o la pistola.');
-        }
-        mostrar({ color: 'rojo', titulo: 'No se pudo abrir la cámara en vivo', detalle: 'Usá «Sacar foto», la pistola o tipeá el número. (' + m + ')' });
+        mostrar({ color: 'rojo', titulo: 'No se pudo abrir la cámara en vivo', detalle: 'Revisá el permiso de cámara de Safari. (' + m + ')' });
       });
   }
 
