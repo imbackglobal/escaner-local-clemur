@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Escáner local JACKSON</title>
+<!-- Librerías fijadas por versión y con integridad (SRI).
+     html5-qrcode 2.3.8: cámara en vivo (donde el navegador la permite).
+     @zxing/library 0.21.3: lectura robusta de la FOTO (rotaciones, recortes y escalas). -->
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"
+        integrity="sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+"
+        crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"
+        integrity="sha384-BzBxP10ZE72aitqj5UMmUsbKFliP/DZqA8Wq+BNNhlIJDGoEd1tpkMYXOg9+n6sB"
+        crossorigin="anonymous"></script>
+<style>
+  :root { --verde:#1f9d55; --rojo:#d64545; --amarillo:#e0a800; --gris:#6b7280; --fondo:#f4f5f7; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--fondo); color:#111; }
+  header { background:#111; color:#fff; padding:10px 14px; display:flex; justify-content:space-between; align-items:center; }
+  header h1 { font-size:17px; margin:0; }
+  #modo { font-size:12px; padding:3px 8px; border-radius:10px; background:#444; }
+  #modo.prueba { background:var(--amarillo); color:#111; font-weight:700; }
+  main { padding:12px; max-width:560px; margin:0 auto; }
+  .canales { display:flex; gap:6px; margin-bottom:10px; }
+  .canales button { flex:1; padding:8px 0; border:2px solid #111; background:#fff; border-radius:10px; font-weight:700; font-size:14px; }
+  .canales button.activo { background:#111; color:#fff; }
+  #lector { width:100%; border-radius:12px; overflow:hidden; background:#000; }
+  #lector:empty { display:none; }
+  .fila { display:flex; gap:8px; margin:10px 0; }
+  .fila input { flex:1; font-size:20px; padding:14px 12px; border-radius:10px; border:2px solid #bbb; }
+  #codigo:focus { border-color:var(--verde); outline:none; box-shadow:0 0 0 3px rgba(31,157,85,.25); }
+  .btn { padding:12px 14px; border:0; border-radius:10px; font-weight:700; font-size:15px; background:#111; color:#fff; text-align:center; cursor:pointer; }
+  .btn.sec { background:#e5e7eb; color:#111; }
+  .btn.grande { display:block; width:100%; font-size:22px; padding:22px 14px; border-radius:14px; }
+  #btnCam { width:100%; margin-top:8px; }
+  .oculto { display:none !important; }
+  /* input de archivo invisible pero presente (iOS abre el selector desde el <label for>) */
+  #foto { position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; }
+  #resultado { margin-top:12px; border-radius:14px; padding:16px; color:#fff; display:none; }
+  #resultado.verde { background:var(--verde); display:block; }
+  #resultado.rojo { background:var(--rojo); display:block; }
+  #resultado.amarillo { background:var(--amarillo); color:#111; display:block; }
+  #resultado.gris { background:var(--gris); display:block; }
+  #resultado h2 { margin:0 0 6px; font-size:22px; }
+  #resultado .det { font-size:14px; opacity:.95; word-break:break-all; }
+  .ficha { background:rgba(255,255,255,.18); border-radius:10px; padding:8px 10px; margin-top:8px; font-size:15px; }
+  .ficha b { font-size:16px; }
+  #historial { margin-top:16px; }
+  #historial h3 { font-size:14px; margin:0 0 6px; color:#444; }
+  #historial li { font-size:13px; padding:6px 0; border-bottom:1px solid #ddd; list-style:none; }
+  #historial ul { padding:0; margin:0; }
+  .ok { color:var(--verde); font-weight:700; } .mal { color:var(--rojo); font-weight:700; } .med { color:#a07800; font-weight:700; }
+  small.ayuda { color:#555; display:block; margin-top:4px; }
+  #cola { font-size:13px; color:#444; min-height:16px; }
+  .ore { background:rgba(0,0,0,.12); border-radius:10px; padding:8px 10px; margin-top:8px; font-size:14px; }
+  .ore b { font-size:15px; }
+  #ores { margin-top:16px; }
+  #ores h3 { font-size:14px; margin:0 0 6px; color:#444; display:flex; justify-content:space-between; align-items:center; }
+  #ores h3 button { font-size:12px; padding:4px 8px; border-radius:8px; border:1px solid #999; background:#fff; }
+  .orecard { background:#fff; border-radius:10px; padding:8px 10px; margin-bottom:6px; font-size:13px; border-left:6px solid #e0a800; }
+  .orecard.completa { border-left-color:#1f9d55; }
+  .orecard b { font-size:14px; }
+  .orecard .falt { color:#555; margin-top:3px; word-break:break-all; }
+  #config { background:#fff; border:2px dashed #999; border-radius:12px; padding:10px; margin-bottom:10px; }
+  #config input { width:100%; font-size:14px; padding:8px; margin:4px 0; border-radius:8px; border:1px solid #bbb; }
+  #flash { position:fixed; inset:0; pointer-events:none; opacity:0; transition:opacity .25s; }
+</style>
+</head>
+<body>
+<div id="flash"></div>
+<header>
+  <h1>Escáner local JACKSON</h1>
+  <span id="modo">…</span>
+</header>
+<main>
+  <!-- Sólo en la versión standalone (fuera de Google): a qué Apps Script le habla. -->
+  <div id="config" class="oculto">
+    <b>Configuración (una sola vez)</b>
+    <input id="cfgUrl" placeholder="URL del Apps Script (termina en /exec)" autocomplete="off">
+    <input id="cfgClave" placeholder="Clave (CLAVE_ESCANER)" type="password" autocomplete="off">
+    <button class="btn" id="cfgGuardar" type="button">Guardar</button>
+    <small class="ayuda" id="cfgEstado"></small>
+  </div>
+
+  <div class="canales" id="canales">
+    <button data-canal="AUTO" class="activo">AUTO</button>
+    <button data-canal="ML">ML</button>
+    <button data-canal="WEB">WEB</button>
+    <button data-canal="OTRA">OTRA</button>
+  </div>
+
+  <!-- Campo principal: siempre con foco. La pistola (Bluetooth/USB en modo teclado) escribe y manda Enter. -->
+  <form class="fila" id="form" autocomplete="off">
+    <input id="codigo" inputmode="none" enterkeyhint="go" placeholder="Pistola o tipeá el Nº + OK" autocapitalize="characters" autocorrect="off" spellcheck="false" autofocus>
+    <button class="btn" type="submit">OK</button>
+  </form>
+  <div style="display:flex;gap:8px;align-items:center">
+    <button class="btn sec" id="btnTipear" type="button">⌨ Tipear a mano</button>
+    <div id="cola"></div>
+  </div>
+
+  <label for="foto" class="btn grande" id="btnFoto" style="margin-top:12px">📸 Sacar foto de la etiqueta</label>
+  <input type="file" id="foto" accept="image/*" capture="environment">
+  <button class="btn sec" id="btnCam" type="button">🎥 Cámara en vivo (continua)</button>
+  <small class="ayuda" id="ayudaCam"></small>
+  <div id="lector" style="margin-top:10px"></div>
+
+  <div class="fila">
+    <input id="operador" placeholder="Quién escanea (ej. Majo)" style="font-size:15px">
+  </div>
+
+  <div id="resultado"><h2 id="resTitulo"></h2><div class="det" id="resDetalle"></div><div id="resFichas"></div></div>
+
+  <div id="ores"><h3><span>ORE de los últimos días (columna L)</span><button id="btnOres" type="button">Actualizar</button></h3><div id="listaOres"><small class="ayuda">Cargando…</small></div></div>
+
+  <div id="historial"><h3>Escaneos de hoy</h3><ul id="lista"></ul></div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var canal = 'AUTO';
+  var ANTIREBOTE_CAMARA_MS = 3000;   // cámara continua: el mismo código no se manda de nuevo antes de 3 s
+  var vistosCamara = {};             // código → última vez que la cámara lo leyó
+  var cola = [], enviando = false;
+  var lector = null, audioCtx = null, leyendoFoto = false;
+
+  var enGoogle = typeof google !== 'undefined' && google.script && google.script.run;
+  var ua = navigator.userAgent || '';
+  var esIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+  // ---------- Transporte: google.script.run (dentro de Google) · fetch al /exec (standalone) · simulación (pruebas) ----------
+  var ACCIONES = { procesarEscaneo: 'escanear', getEscaneosHoy: 'escaneos', getResumenOresHoy: 'ores', getConfigCliente: 'config' };
+  function cfgApi() { try { return JSON.parse(localStorage.getItem('escanerApi') || 'null'); } catch (e) { return null; } }
+  function errorConexion(e) { mostrar({ color: 'rojo', titulo: 'Error de conexión', detalle: String(e && e.message || e) }); }
+  function llamar(fn, args, ok, mal) {
+    mal = mal || errorConexion;
+    if (enGoogle) {
+      var r = google.script.run.withSuccessHandler(ok).withFailureHandler(mal);
+      r[fn].apply(r, args);
+      return;
+    }
+    if (window.__simular) { setTimeout(function () { ok(window.__simular(fn, args)); }, 50); return; }
+    var c = cfgApi();
+    if (!c || !c.url) { mal(new Error('Falta configurar la URL del Apps Script (arriba).')); return; }
+    var body = { accion: ACCIONES[fn], clave: c.clave || '' };
+    if (fn === 'procesarEscaneo') { body.codigo = args[0]; body.canal = args[1]; body.operador = args[2]; }
+    // text/plain = «simple request»: sin preflight CORS. Apps Script responde con un redirect que fetch sigue.
+    fetch(c.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                   body: JSON.stringify(body), redirect: 'follow' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.ok) ok(j.data); else mal(new Error((j && j.error) || 'Respuesta inválida')); })
+      .catch(mal);
+  }
+  function hayBackend() { return enGoogle || !!window.__simular || !!(cfgApi() || {}).url; }
+
+  // ---------- Sonido y destello ----------
+  function desbloquearAudio() {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) {}
+  }
+  function tono(freq, dur, vol) {
+    try {
+      if (!audioCtx) return;
+      var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'square'; o.frequency.value = freq; g.gain.value = vol || 0.08;
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start(); o.stop(audioCtx.currentTime + dur);
+    } catch (e) {}
+  }
+  function sonar(color) {
+    if (color === 'verde') tono(1200, 0.12);
+    else if (color === 'amarillo') { tono(700, 0.1); setTimeout(function () { tono(700, 0.1); }, 160); }
+    else tono(300, 0.45);
+    try { if (navigator.vibrate) navigator.vibrate(color === 'verde' ? 120 : [200, 100, 200]); } catch (e) {}
+  }
+  function destello(color) {
+    var f = document.getElementById('flash');
+    f.style.background = color === 'verde' ? 'rgba(31,157,85,.45)' : color === 'rojo' ? 'rgba(214,69,69,.5)' : 'rgba(224,168,0,.45)';
+    f.style.opacity = 1; setTimeout(function () { f.style.opacity = 0; }, 350);
+  }
+
+  // ---------- Pantalla ----------
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
+  function mostrar(r) {
+    if (!r) return;
+    var box = document.getElementById('resultado');
+    box.className = r.color || 'gris';
+    document.getElementById('resTitulo').textContent = r.titulo || '';
+    document.getElementById('resDetalle').textContent = r.detalle || '';
+    var html = '';
+    (r.filas || []).forEach(function (f) {
+      html += '<div class="ficha"><b>Fila ' + esc(f.fila) + ' · ' + esc(f.numero) + '</b><br>' +
+        esc(f.nombre) + (f.apodo ? ' (' + esc(f.apodo) + ')' : '') + '<br>' +
+        'Cantidad: <b>' + esc(f.cantidad || 'Sin dato') + '</b> · Fecha: ' + esc(f.fecha || 'Sin dato') +
+        ' · ORE: ' + esc(f.ore || 'Sin dato') + ' · Stock: ' + esc(f.stock || 'Sin dato') + '<br>' +
+        'Antes: ' + esc(f.comentarioAntes || '(vacío)') + ' → <b>' + esc(f.accion) + '</b></div>';
+    });
+    (r.ores || []).forEach(function (o) { html += '<div class="ore">' + textoOre(o) + '</div>'; });
+    document.getElementById('resFichas').innerHTML = html;
+    if (!r.silencio) { sonar(r.color); destello(r.color); }
+  }
+  function pintarHistorial(items) {
+    var ul = document.getElementById('lista');
+    ul.innerHTML = (items || []).map(function (i) {
+      var cls = /LISTO/.test(i.resultado) ? 'ok' : /NO ENCONTRADO|ERROR/.test(i.resultado) ? 'mal' : 'med';
+      return '<li>' + esc(i.hora) + ' · ' + esc(i.canal) + ' · ' + esc(i.codigo) + ' · fila ' + esc(i.fila || '-') +
+        ' · <span class="' + cls + '">' + esc(i.resultado) + '</span></li>';
+    }).join('') || '<li>Todavía no hay escaneos hoy.</li>';
+  }
+  function refrescarHistorial() { if (hayBackend()) llamar('getEscaneosHoy', [], pintarHistorial, function () {}); }
+
+  // ---------- Control de ORE ----------
+  function textoOre(o) {
+    var t = '<b>ORE ' + esc(o.ore) + ': ' + esc(o.enLocal) + ' de ' + esc(o.total) + ' en el local</b>';
+    if (o.completa) return t + ' · completa';
+    var f = (o.faltan || []).slice(0, 15).map(function (x) {
+      return esc(x.numero) + (x.nombre ? ' ' + esc(x.nombre) : '') + (x.comentario ? ' [' + esc(x.comentario) + ']' : '');
+    }).join(' · ');
+    return t + '<div class="falt">Faltan ' + esc((o.faltan || []).length) + ': ' + f + ((o.faltan || []).length > 15 ? ' …' : '') + '</div>';
+  }
+  function pintarOres(lista) {
+    var cont = document.getElementById('listaOres');
+    if (!lista || !lista.length) { cont.innerHTML = '<small class="ayuda">No hay filas con ORE en los últimos días.</small>'; return; }
+    cont.innerHTML = lista.map(function (o) {
+      return '<div class="orecard' + (o.completa ? ' completa' : '') + '">' + textoOre(o) + '</div>';
+    }).join('');
+  }
+  function refrescarOres() { if (hayBackend()) llamar('getResumenOresHoy', [], pintarOres, function () {}); }
+
+  // ---------- Cola de escaneos: el campo nunca se bloquea; se mandan de a uno, en orden ----------
+  var refrescoPend = null;
+  function pintarCola() {
+    document.getElementById('cola').textContent = cola.length ? 'En cola: ' + cola.length : (enviando ? 'Enviando…' : '');
+  }
+  function procesar(codigo) {
+    codigo = String(codigo || '').trim();
+    if (!codigo) return;
+    tono(1800, 0.03, 0.05);   // «tic» inmediato: la lectura entró
+    cola.push(codigo);
+    if (!enviando) mostrar({ color: 'gris', titulo: 'Buscando…', detalle: codigo, silencio: true });
+    pintarCola();
+    siguiente();
+  }
+  function siguiente() {
+    if (enviando || !cola.length) { pintarCola(); return; }
+    enviando = true;
+    var codigo = cola.shift();
+    pintarCola();
+    var op = document.getElementById('operador').value || '';
+    var t0 = Date.now();
+    llamar('procesarEscaneo', [codigo, canal, op], function (r) {
+      enviando = false;
+      if (r) r.ms = Date.now() - t0;
+      mostrar(r);
+      window.__resultados = (window.__resultados || []).concat([r]);
+      // Historial y ORE se refrescan cuando la cola queda vacía (no frenan el escaneo siguiente).
+      clearTimeout(refrescoPend);
+      refrescoPend = setTimeout(function () { if (!cola.length && !enviando) { refrescarHistorial(); refrescarOres(); } }, 400);
+      siguiente();
+    }, function (e) {
+      enviando = false; errorConexion(e); siguiente();
+    });
+  }
+  window.__procesar = procesar; // para pruebas
+
+  // ---------- Foco permanente en el campo (pistola) ----------
+  var inp = document.getElementById('codigo');
+  function enfocar() {
+    var a = document.activeElement;
+    if (leyendoFoto) return;
+    if (a && a !== inp && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== 'foto') return; // está escribiendo en otro campo
+    try { inp.focus({ preventScroll: true }); } catch (e) { inp.focus(); }
+  }
+  inp.addEventListener('blur', function () { setTimeout(enfocar, 150); });
+  document.addEventListener('click', function (ev) {
+    if (!ev.target.closest('input, label, select, textarea')) setTimeout(enfocar, 0);
+  });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(enfocar, 100); });
+  window.addEventListener('focus', function () { setTimeout(enfocar, 100); });
+
+  document.getElementById('form').addEventListener('submit', function (ev) {
+    ev.preventDefault(); desbloquearAudio();
+    var v = inp.value; inp.value = '';
+    enfocar();
+    procesar(v);
+  });
+  document.getElementById('btnTipear').addEventListener('click', function () {
+    inp.setAttribute('inputmode', 'text');   // muestra el teclado del iPhone
+    inp.blur(); setTimeout(function () { inp.focus(); }, 30);
+  });
+
+  // ---------- Lectura robusta de la FOTO (@zxing/library) ----------
+  // Se reduce la imagen a ~2000 px, se prueban rotaciones 0/90/180/270, recortes (centro, mitades, tercios, grilla 3×3)
+  // y escalas (1x, 0.5x, 2x), con TRY_HARDER (PURE_BARCODE queda en false). Corta apenas lee un número válido.
+  var ZXC = null;
+  function zx() {
+    if (ZXC) return ZXC;
+    var Z = window.ZXing; if (!Z) return null;
+    var F = Z.BarcodeFormat, hints = new Map();
+    hints.set(Z.DecodeHintType.POSSIBLE_FORMATS, [F.CODE_128, F.CODE_39, F.EAN_13, F.EAN_8, F.ITF, F.UPC_A, F.QR_CODE, F.DATA_MATRIX]);
+    hints.set(Z.DecodeHintType.TRY_HARDER, true);
+    var r = new Z.MultiFormatReader(); r.setHints(hints);
+    ZXC = { Z: Z, r: r }; return ZXC;
+  }
+  // «Válido» = lo que el servidor reconoce: venta ML (2000 + 12 dígitos, también con «ML-»), pedido web (4–6 dígitos) o MAN-…
+  function esFuerte(t) {
+    var u = String(t || '').toUpperCase().replace(/[\s´'"`#]/g, '');
+    return /2000\d{12}/.test(u) || /^\d{4,6}$/.test(u) || /^MAN-/.test(u);
+  }
+  function cargarImagen(file) {
+    return new Promise(function (ok, mal) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () { ok({ img: img, url: url }); };
+      img.onerror = function () { URL.revokeObjectURL(url); mal(new Error('No se pudo abrir la foto')); };
+      img.src = url;
+    });
+  }
+  var lienzo = document.createElement('canvas');
+  function dibujar(img, reg, factor, rot, enfocar) {
+    var W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    var sx = Math.round(reg[0] * W), sy = Math.round(reg[1] * H), sw = Math.round(reg[2] * W), sh = Math.round(reg[3] * H);
+    var lado = Math.max(sw, sh), s = Math.min(1, 2000 / lado) * factor;
+    if (lado * s > 2600) s = 2600 / lado;
+    var dw = Math.max(1, Math.round(sw * s)), dh = Math.max(1, Math.round(sh * s));
+    var giro = rot === 90 || rot === 270;
+    lienzo.width = giro ? dh : dw; lienzo.height = giro ? dw : dh;
+    var ctx = lienzo.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.translate(lienzo.width / 2, lienzo.height / 2);
+    ctx.rotate(rot * Math.PI / 180);
+    ctx.drawImage(img, sx, sy, sw, sh, -dw / 2, -dh / 2, dw, dh);
+    var d = ctx.getImageData(0, 0, lienzo.width, lienzo.height).data, n = lienzo.width * lienzo.height;
+    var gris = new Uint8ClampedArray(n);
+    for (var i = 0, j = 0; i < n; i++, j += 4) gris[i] = (d[j] * 306 + d[j + 1] * 601 + d[j + 2] * 117) >> 10;
+    var w = lienzo.width, h = lienzo.height;
+    if (enfocar) gris = realzar(gris, w, h);
+    return { gris: gris, w: w, h: h };
+  }
+  // Estira el contraste y aplica «unsharp mask» (ayuda con fotos algo movidas o térmica gastada).
+  function realzar(g, w, h) {
+    var n = w * h, min = 255, max = 0, i;
+    for (i = 0; i < n; i += 7) { if (g[i] < min) min = g[i]; if (g[i] > max) max = g[i]; }
+    var rango = Math.max(1, max - min), o = new Uint8ClampedArray(n);
+    for (var y = 1; y < h - 1; y++) {
+      for (var x = 1, k = y * w + 1; x < w - 1; x++, k++) {
+        var m = (g[k - 1] + g[k + 1] + g[k - w] + g[k + w] + g[k]) / 5;
+        o[k] = ((g[k] + 1.5 * (g[k] - m)) - min) * 255 / rango;
+      }
+    }
+    return o;
+  }
+  // Localiza dónde puede estar un código 1D: las barras dan mucho gradiente en una dirección y casi nada en la otra.
+  // Devuelve hasta 4 candidatos {reg:[x,y,w,h] en fracciones, rot: 0 (barras verticales) o 90 (horizontales)}.
+  function localizar(img) {
+    var W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+    var s = Math.min(1, 1000 / Math.max(W, H)), w = Math.round(W * s), h = Math.round(H * s);
+    lienzo.width = w; lienzo.height = h;
+    var ctx = lienzo.getContext('2d', { willReadFrequently: true });
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(img, 0, 0, w, h);
+    var d = ctx.getImageData(0, 0, w, h).data, n = w * h, g = new Float32Array(n), i, x, y;
+    for (i = 0; i < n; i++) g[i] = d[i * 4] * 0.299 + d[i * 4 + 1] * 0.587 + d[i * 4 + 2] * 0.114;
+    // integrales de (|gx|-|gy|)+ y (|gy|-|gx|)+
+    var IA = new Float64Array((w + 1) * (h + 1)), IB = new Float64Array((w + 1) * (h + 1));
+    for (y = 0; y < h; y++) {
+      var fa = 0, fb = 0;
+      for (x = 0; x < w; x++) {
+        var a = 0, b = 0;
+        if (x > 0 && x < w - 1 && y > 0 && y < h - 1) {
+          var k = y * w + x, gx = Math.abs(g[k + 1] - g[k - 1]), gy = Math.abs(g[k + w] - g[k - w]);
+          a = gx - gy > 0 ? gx - gy : 0; b = gy - gx > 0 ? gy - gx : 0;
+        }
+        fa += a; fb += b;
+        IA[(y + 1) * (w + 1) + x + 1] = IA[y * (w + 1) + x + 1] + fa;
+        IB[(y + 1) * (w + 1) + x + 1] = IB[y * (w + 1) + x + 1] + fb;
+      }
+    }
+    function caja(I, x0, y0, x1, y1) {
+      x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(w, x1); y1 = Math.min(h, y1);
+      if (x1 <= x0 || y1 <= y0) return 0;
+      return (I[y1 * (w + 1) + x1] - I[y0 * (w + 1) + x1] - I[y1 * (w + 1) + x0] + I[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+    }
+    var cands = [];
+    [12, 24].forEach(function (r) {                  // dos tamaños de ventana: códigos muy chicos y medianos
+      var paso = Math.max(2, r >> 1), gw = Math.ceil(w / paso), gh = Math.ceil(h / paso);
+      [[IA, 0], [IB, 90]].forEach(function (par) {
+        var M = new Float32Array(gw * gh), gx2, gy2;
+        for (gy2 = 0; gy2 < gh; gy2++) for (gx2 = 0; gx2 < gw; gx2++) {
+          var cx = gx2 * paso, cy = gy2 * paso;
+          M[gy2 * gw + gx2] = caja(par[0], cx - r, cy - r, cx + r, cy + r);
+        }
+        for (var vez = 0; vez < 3; vez++) {         // hasta 3 picos por mapa, borrando la zona de cada uno
+          var mejor = -1, mi = -1;
+          for (i = 0; i < M.length; i++) if (M[i] > mejor) { mejor = M[i]; mi = i; }
+          if (mejor < 8) break;
+          var umbral = mejor * 0.35, pila = [mi], vis = new Uint8Array(M.length), x0 = gw, x1 = 0, y0 = gh, y1 = 0;
+          vis[mi] = 1;
+          while (pila.length) {
+            var c = pila.pop(), cxg = c % gw, cyg = (c - cxg) / gw;
+            if (cxg < x0) x0 = cxg; if (cxg > x1) x1 = cxg; if (cyg < y0) y0 = cyg; if (cyg > y1) y1 = cyg;
+            [c - 1, c + 1, c - gw, c + gw].forEach(function (v) {
+              if (v >= 0 && v < M.length && !vis[v] && Math.abs((v % gw) - cxg) <= 1 && M[v] >= umbral) { vis[v] = 1; pila.push(v); }
+            });
+          }
+          for (i = 0; i < M.length; i++) if (vis[i]) M[i] = 0;
+          var mx = r + (x1 - x0) * paso * 0.15, my = r + (y1 - y0) * paso * 0.15;
+          var bx0 = Math.max(0, x0 * paso - mx), by0 = Math.max(0, y0 * paso - my);
+          var bx1 = Math.min(w, x1 * paso + mx), by1 = Math.min(h, y1 * paso + my);
+          cands.push({ puntaje: mejor, rot: par[1], reg: [bx0 / w, by0 / h, (bx1 - bx0) / w, (by1 - by0) / h] });
+        }
+      });
+    });
+    cands.sort(function (a, b) { return b.puntaje - a.puntaje; });
+    return cands.slice(0, 5);
+  }
+  function decodificar(g) {
+    var z = zx();
+    try {
+      var src = new z.Z.RGBLuminanceSource(g.gris, g.w, g.h);
+      var res = z.r.decodeWithState(new z.Z.BinaryBitmap(new z.Z.HybridBinarizer(src)));
+      return res ? { texto: res.getText(), formato: z.Z.BarcodeFormat[res.getBarcodeFormat()] } : null;
+    } catch (e) { return null; } finally { try { z.r.reset(); } catch (e2) {} }
+  }
+  function planLectura() {
+    var full = [0, 0, 1, 1], plan = [];
+    var regiones = [[.25, .25, .5, .5],                                              // centro
+      [0, 0, .6, 1], [.4, 0, .6, 1], [0, 0, 1, .6], [0, .4, 1, .6],                  // mitades (con solape)
+      [0, 0, .4, 1], [.3, 0, .4, 1], [.6, 0, .4, 1], [0, 0, 1, .4], [0, .3, 1, .4], [0, .6, 1, .4]]; // tercios
+    var grilla = [];
+    [0, .3, .6].forEach(function (y) { [0, .3, .6].forEach(function (x) { grilla.push([x, y, .4, .4]); }); });
+    [0, 90, 180, 270].forEach(function (r) { plan.push([full, 1, r]); });
+    plan.push([full, 0.5, 0], [full, 0.5, 90]);
+    regiones.forEach(function (g) { plan.push([g, 1, 0], [g, 1, 90]); });
+    grilla.forEach(function (g) { plan.push([g, 1, 0], [g, 1, 90]); });
+    regiones.forEach(function (g) { plan.push([g, 0.5, 0], [g, 0.5, 90]); });
+    [regiones[0]].concat(grilla).forEach(function (g) { plan.push([g, 2, 0], [g, 2, 90]); });
+    return plan;
+  }
+  function pausa() { return new Promise(function (ok) { setTimeout(ok, 0); }); }
+  var TOPE_MS = 15000;   // tope de tiempo de la búsqueda en una foto
+  var DEBILES_OK = { CODE_128: 1, CODE_39: 1, EAN_13: 1, QR_CODE: 1, DATA_MATRIX: 1 };  // EAN-8 / ITF / UPC sueltos suelen ser ruido
+  function planLocalizado(img) {
+    var plan = [];
+    localizar(img).forEach(function (c) {
+      plan.push([c.reg, 1, c.rot], [c.reg, 1, c.rot, true], [c.reg, 2, c.rot], [c.reg, 2, c.rot, true]);
+    });
+    return plan;
+  }
+  /** Lee el código de una foto. Devuelve {texto, formato, intentos, ms, fuerte} o null. */
+  function leerImagen(file, alAvanzar) {
+    var t0 = Date.now();
+    if (!zx()) return Promise.reject(new Error('No cargó el lector (revisá internet)'));
+    return cargarImagen(file).then(function (o) {
+      var plan = planLocalizado(o.img).concat(planLectura()), debil = null, limiteDebil = 0, k = 0;
+      function paso() {
+        if (k >= plan.length || (debil && k >= limiteDebil) || Date.now() - t0 > TOPE_MS) {
+          URL.revokeObjectURL(o.url);
+          return debil ? Object.assign(debil, { intentos: k, ms: Date.now() - t0, fuerte: false }) : null;
+        }
+        var p = plan[k++];
+        if (alAvanzar && k % 4 === 1) alAvanzar(k, plan.length);
+        var r = decodificar(dibujar(o.img, p[0], p[1], p[2], p[3]));
+        if (r && esFuerte(r.texto)) {
+          URL.revokeObjectURL(o.url);
+          return Object.assign(r, { intentos: k, ms: Date.now() - t0, fuerte: true });
+        }
+        if (r && !debil && DEBILES_OK[r.formato]) { debil = r; limiteDebil = k + 12; }   // otro código (EAN de producto, etc.): seguir un poco
+        return pausa().then(paso);
+      }
+      return paso();
+    });
+  }
+  window.__leerImagen = leerImagen; // para pruebas
+
+  function leerFoto(file) {
+    desbloquearAudio();
+    if (!file) { leyendoFoto = false; return; }
+    leyendoFoto = true;
+    mostrar({ color: 'gris', titulo: 'Leyendo…', detalle: 'Buscando el código en la foto', silencio: true });
+    leerImagen(file, function (k, n) {
+      document.getElementById('resDetalle').textContent = 'Buscando el código en la foto (' + k + ' de ' + n + ')';
+    }).then(function (r) {
+      leyendoFoto = false;
+      if (r) { procesar(r.texto); enfocar(); return; }
+      mostrar({ color: 'rojo', titulo: 'No se leyó el código en la foto',
+                detalle: 'Tipeá el número abajo y tocá OK, o sacá otra foto más cerca y con luz.' });
+      inp.setAttribute('inputmode', 'text'); inp.focus();
+    }).catch(function (e) {
+      leyendoFoto = false;
+      mostrar({ color: 'rojo', titulo: 'No se pudo leer la foto', detalle: String(e && e.message || e) + '. Tipeá el número.' });
+      inp.setAttribute('inputmode', 'text'); inp.focus();
+    }).finally(function () { document.getElementById('foto').value = ''; });
+  }
+
+  // ---------- Cámara en vivo, continua (no anda dentro de Google en el iPhone: sí en la versión standalone) ----------
+  function formatosVivo() {
+    if (typeof Html5QrcodeSupportedFormats === 'undefined') return undefined;
+    var F = Html5QrcodeSupportedFormats;
+    return [F.CODE_128, F.EAN_13, F.EAN_8, F.QR_CODE, F.CODE_39, F.ITF, F.UPC_A, F.DATA_MATRIX];
+  }
+  function lecturaCamara(texto) {
+    var ahora = Date.now(), t = String(texto || '').trim();
+    if (!t) return;
+    var antes = vistosCamara[t];
+    vistosCamara[t] = ahora;                       // mientras siga a la vista, la pausa se renueva
+    if (antes && ahora - antes < ANTIREBOTE_CAMARA_MS) return;
+    procesar(t);
+  }
+  window.__lecturaCamara = lecturaCamara; // para pruebas
+  function ocultarCamara(motivo) {
+    document.getElementById('btnCam').classList.add('oculto');
+    document.getElementById('ayudaCam').textContent = motivo;
+  }
+  function abrirCamara() {
+    desbloquearAudio();
+    if (typeof Html5Qrcode === 'undefined') { mostrar({ color: 'rojo', titulo: 'No cargó el lector', detalle: 'Revisá internet. Podés tipear el número.' }); return; }
+    var btn = document.getElementById('btnCam');
+    if (lector && lector.isScanning) {
+      lector.stop().then(function () { btn.textContent = '🎥 Cámara en vivo (continua)'; });
+      return;
+    }
+    lector = lector || new Html5Qrcode('lector', { formatsToSupport: formatosVivo(), verbose: false,
+                                                    experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+    lector.start({ facingMode: 'environment' },
+      { fps: 12, aspectRatio: 1.333,
+        qrbox: function (w, h) { return { width: Math.floor(w * 0.92), height: Math.floor(Math.min(h, w) * 0.6) }; },
+        videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } },
+      lecturaCamara, function () { /* cuadro sin lectura: normal */ })
+      .then(function () { btn.textContent = '■ Cerrar cámara'; window.__camaraActiva = true; })
+      .catch(function (e) {
+        var m = String(e && ((e.name || '') + ' ' + (e.message || e)));
+        if (/NotAllowed|Permission|not allowed/i.test(m) && enGoogle) {
+          ocultarCamara('Acá la cámara en vivo no tiene permiso: usá «Sacar foto» o la pistola.');
+        }
+        mostrar({ color: 'rojo', titulo: 'No se pudo abrir la cámara en vivo', detalle: 'Usá «Sacar foto», la pistola o tipeá el número. (' + m + ')' });
+      });
+  }
+
+  // ---------- Eventos ----------
+  document.getElementById('canales').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button'); if (!b) return;
+    canal = b.getAttribute('data-canal');
+    Array.prototype.forEach.call(this.querySelectorAll('button'), function (x) { x.classList.toggle('activo', x === b); });
+  });
+  document.getElementById('btnCam').addEventListener('click', abrirCamara);
+  document.getElementById('btnOres').addEventListener('click', refrescarOres);
+  // Mientras está abierto el selector de foto no se le roba el foco; si se cancela, se libera al volver.
+  document.getElementById('btnFoto').addEventListener('click', function () {
+    desbloquearAudio(); leyendoFoto = true;
+    setTimeout(function () { if (!document.getElementById('foto').files.length) leyendoFoto = false; }, 20000);
+  });
+  document.getElementById('foto').addEventListener('change', function () { leerFoto(this.files && this.files[0]); });
+  var op = document.getElementById('operador');
+  try { op.value = localStorage.getItem('operador') || ''; } catch (e) {}
+  op.addEventListener('change', function () { try { localStorage.setItem('operador', op.value); } catch (e) {} });
+  document.addEventListener('pointerdown', desbloquearAudio, { once: true });
+  document.addEventListener('keydown', desbloquearAudio, { once: true });
+
+  // En el iPhone, dentro de Google, la cámara en vivo no tiene permiso (iframe de googleusercontent): se oculta.
+  if (enGoogle && esIOS) ocultarCamara('En el iPhone la cámara en vivo no funciona dentro de Google: usá «Sacar foto» o la pistola.');
+
+  // ---------- Versión standalone: configuración del /exec y la clave ----------
+  if (!enGoogle) {
+    var h = location.hash.replace(/^#/, '');
+    if (h) {   // permite configurar con un link: …/index.html#api=<URL /exec>&clave=<clave>
+      var q = {}; h.split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
+      if (q.api) { try { localStorage.setItem('escanerApi', JSON.stringify({ url: q.api, clave: q.clave || '' })); } catch (e) {} }
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+    }
+    var c0 = cfgApi() || {};
+    var cfg = document.getElementById('config');
+    if (!window.__simular) cfg.classList.toggle('oculto', !!c0.url);
+    document.getElementById('cfgUrl').value = c0.url || '';
+    document.getElementById('cfgClave').value = c0.clave || '';
+    document.getElementById('cfgGuardar').addEventListener('click', function () {
+      var u = document.getElementById('cfgUrl').value.trim(), k = document.getElementById('cfgClave').value.trim();
+      if (!/^https:\/\//.test(u) && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(u)) { document.getElementById('cfgEstado').textContent = 'La URL tiene que empezar con https://'; return; }
+      try { localStorage.setItem('escanerApi', JSON.stringify({ url: u, clave: k })); } catch (e) {}
+      document.getElementById('cfgEstado').textContent = 'Guardado. Probando…';
+      llamar('getConfigCliente', [], function (cc) { pintarModo(cc); cfg.classList.add('oculto'); refrescarHistorial(); refrescarOres(); enfocar(); },
+        function (e) { document.getElementById('cfgEstado').textContent = 'No conecta: ' + (e && e.message || e); });
+    });
+    // Doble toque en el título vuelve a mostrar la configuración.
+    document.querySelector('header h1').addEventListener('dblclick', function () { cfg.classList.remove('oculto'); });
+  }
+
+  function pintarModo(c) {
+    var m = document.getElementById('modo');
+    if (c && c.modoPrueba) { m.textContent = 'MODO PRUEBA'; m.classList.add('prueba'); }
+    else if (c) { m.textContent = 'REAL'; m.classList.remove('prueba'); }
+  }
+  if (hayBackend()) llamar('getConfigCliente', [], pintarModo, function () {});
+  refrescarHistorial();
+  refrescarOres();
+  enfocar();
+})();
+</script>
+</body>
+</html>
