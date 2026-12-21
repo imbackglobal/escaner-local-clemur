@@ -123,6 +123,7 @@
   <div id="ores"><h3><span>ORE de los últimos días (columna L)</span><button id="btnOres" type="button">Actualizar</button></h3><div id="listaOres"><small class="ayuda">Cargando…</small></div></div>
 
   <div id="historial"><h3>Escaneos de hoy</h3><ul id="lista"></ul></div>
+  <small class="ayuda" style="text-align:center;margin-top:14px">Versión v4 · 21/12 (Android + iPhone)</small>
 </main>
 
 <script>
@@ -137,6 +138,45 @@
   var enGoogle = typeof google !== 'undefined' && google.script && google.script.run;
   var ua = navigator.userAgent || '';
   var esIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  // v4 (Android): sistema y navegador, para dar la instrucción correcta cuando la cámara no abre.
+  var esAndroid = !esIOS && /Android/i.test(ua);
+  // Navegador interno de otra app (WhatsApp, Instagram, Facebook, app de Google…): en Android son WebView («; wv)»)
+  // y casi nunca dejan usar la cámara en vivo. En el iPhone se reconocen por el nombre de la app.
+  var enAppInterna = /; wv\)|WhatsApp|FBAN|FBAV|FB_IAB|Instagram|Line\/|MicroMessenger|GSA\//i.test(ua);
+  function nombreNavegador() {
+    if (enAppInterna) return 'navegador interno de otra app';
+    if (/SamsungBrowser/i.test(ua)) return 'Samsung Internet';
+    if (/EdgA|EdgiOS/i.test(ua)) return 'Edge';
+    if (/Firefox|FxiOS/i.test(ua)) return 'Firefox';
+    if (/CriOS/i.test(ua)) return 'Chrome (iPhone)';
+    if (/Chrome\//i.test(ua)) return 'Chrome ' + ((ua.match(/Chrome\/(\d+)/) || [])[1] || '');
+    if (esIOS) return 'Safari';
+    return 'navegador';
+  }
+  // Link que abre esta misma página en Chrome desde el navegador interno de otra app (Android).
+  // La configuración viaja en «?cfg=» porque el «#» lo usa el propio intent; la página la guarda y limpia la dirección.
+  function linkAbrirEnChrome() {
+    var c = cfgApi(), q = '';
+    if (c && c.url) { try { q = '?cfg=' + encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(c))))); } catch (e) { q = ''; } }
+    return 'intent://' + location.host + location.pathname + q +
+      '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' +
+      encodeURIComponent('https://' + location.host + location.pathname + q) + ';end';
+  }
+  function ayudaCamara(nombreError) {
+    if (nombreError === 'NotReadableError' || nombreError === 'TrackStartError')
+      return 'La cámara la está usando otra app: cerrá la app de cámara (o la videollamada) y volvé a tocar «Cámara en vivo».';
+    if (esAndroid && enAppInterna)
+      return 'Estás dentro de WhatsApp u otra app, que no deja usar la cámara. Tocá ⋮ (arriba a la derecha) → «Abrir en Chrome», o el botón verde de abajo. Después permití la cámara.';
+    if (esAndroid)
+      return 'Abrí el link en Chrome (⋮ → Abrir en Chrome) y permití la cámara: tocá el candado (o el ícono de ajustes) a la izquierda de la dirección → Permisos → Cámara → Permitir, y recargá la página. ' +
+             'Si sigue igual: Ajustes del teléfono → Aplicaciones → Chrome → Permisos → Cámara → Permitir.';
+    if (esIOS && enAppInterna)
+      return 'Estás dentro de WhatsApp u otra app: abrí el link en Safari (botón de compartir o «Abrir en Safari») y permití la cámara.';
+    if (esIOS)
+      return 'Revisá el permiso de cámara de Safari: tocá «aA» a la izquierda de la dirección → Configuración del sitio web → Cámara → Permitir. Abrilo en Safari, no dentro de WhatsApp.';
+    return 'Revisá el permiso de cámara del navegador (ícono a la izquierda de la dirección → Cámara → Permitir).';
+  }
+  window.__ayudaCamara = ayudaCamara; // para pruebas
 
   // ---------- Transporte: google.script.run (dentro de Google) · fetch al /exec (standalone) · simulación (pruebas) ----------
   var ACCIONES = { procesarEscaneo: 'escanear', getEscaneosHoy: 'escaneos', getResumenOresHoy: 'ores', getConfigCliente: 'config' };
@@ -462,11 +502,47 @@
     });
     return plan;
   }
+  // v4: lector nativo del navegador (BarcodeDetector). Existe en Chrome de Android; en Safari del iPhone no,
+  // y ahí se sigue usando sólo @zxing. Si el nativo no lee, siempre queda @zxing atrás.
+  var lectorNativo = null;
+  var lectorNativoListo = (function () {
+    try {
+      if (window.__sinLectorNativo || typeof window.BarcodeDetector === 'undefined' || !BarcodeDetector.getSupportedFormats) return Promise.resolve(null);
+      return BarcodeDetector.getSupportedFormats().then(function (f) {
+        var q = ['code_128', 'ean_13', 'qr_code', 'code_39', 'itf', 'ean_8', 'upc_a', 'data_matrix'].filter(function (x) { return f.indexOf(x) >= 0; });
+        if (q.indexOf('code_128') < 0) return null;   // sin Code 128 no sirve para las etiquetas de ML
+        lectorNativo = new BarcodeDetector({ formats: q });
+        return lectorNativo;
+      }).catch(function () { return null; });
+    } catch (e) { return Promise.resolve(null); }
+  })();
+  // El lector nativo puede devolver basura con dígitos válidos (en pruebas: «M@-2000023154401500»).
+  // Sólo se acepta si el texto ENTERO tiene la forma exacta de una venta ML, un pedido web o un MAN-…; si no, sigue @zxing.
+  function limpioNativo(t) {
+    var u = String(t || '').trim().toUpperCase();
+    return /^(ML-?)?2000\d{12}$/.test(u) || /^\d{4,6}$/.test(u) || /^MAN-[A-Z0-9-]+$/.test(u);
+  }
+  window.__limpioNativo = limpioNativo; // para pruebas
+  function leerNativo(fuente) {
+    if (!lectorNativo) return Promise.resolve(null);
+    return lectorNativo.detect(fuente).then(function (cs) {
+      for (var i = 0; i < (cs || []).length; i++) if (limpioNativo(cs[i].rawValue)) return { texto: String(cs[i].rawValue).trim(), formato: String(cs[i].format || '').toUpperCase(), nativo: true };
+      return null;
+    }).catch(function () { return null; });
+  }
+  window.__lectorNativo = function () { return lectorNativoListo.then(function (l) { return !!l; }); }; // para pruebas
   /** Lee el código de una foto. Devuelve {texto, formato, intentos, ms, fuerte} o null. */
   function leerImagen(file, alAvanzar) {
     var t0 = Date.now();
     if (!zx()) return Promise.reject(new Error('No cargó el lector (revisá internet)'));
     return cargarImagen(file).then(function (o) {
+      return lectorNativoListo.then(function () { return leerNativo(o.img); }).then(function (n) {
+        if (n) { URL.revokeObjectURL(o.url); return Object.assign(n, { intentos: 0, ms: Date.now() - t0, fuerte: true }); }
+        return leerImagenZX(o, t0, alAvanzar);
+      });
+    });
+  }
+  function leerImagenZX(o, t0, alAvanzar) {
       var plan = planLocalizado(o.img).concat(planLectura()), debil = null, limiteDebil = 0, k = 0;
       function paso() {
         if (k >= plan.length || (debil && k >= limiteDebil) || Date.now() - t0 > TOPE_MS) {
@@ -484,7 +560,6 @@
         return pausa().then(paso);
       }
       return paso();
-    });
   }
   window.__leerImagen = leerImagen; // para pruebas
 
@@ -542,23 +617,64 @@
     plan.push([banda, 1, 0], [banda, 2, 0, true], [[0, 0, 1, 1], 1, 0], [bandaV, 2, 90], [[0, 0, 1, 1], 1, 90], [banda, 1, 180]);
     return plan;
   }
-  function leerCuadro() {
-    camTimer = null;
-    if (!camStream) return;
-    var v = document.getElementById('vidLive');
-    if (!v || !v.videoWidth || camOcupado) { camTimer = setTimeout(leerCuadro, 250); return; }
-    camOcupado = true;
-    camFrame.width = v.videoWidth; camFrame.height = v.videoHeight;
-    camFrame.getContext('2d', { willReadFrequently: true }).drawImage(v, 0, 0);
+  var camTick = 0, camNativoPrevio = null;
+  function leerCuadroZX() {
     var plan = planCuadro(camFrame), hallado = null;
     for (var k = 0; k < plan.length && !hallado; k++) {
       var p = plan[k];
       var r = decodificar(dibujar(camFrame, p[0], p[1], p[2], p[3]));
       if (r && esFuerte(r.texto)) hallado = r;
     }
-    camOcupado = false;
-    if (hallado) lecturaCamara(hallado.texto);
-    if (camStream) camTimer = setTimeout(leerCuadro, hallado ? 600 : 120);
+    return hallado;
+  }
+  function leerCuadro() {
+    camTimer = null;
+    if (!camStream) return;
+    var v = document.getElementById('vidLive');
+    if (!v || !v.videoWidth || camOcupado) { camTimer = setTimeout(leerCuadro, 250); return; }
+    camOcupado = true; camTick++;
+    camFrame.width = v.videoWidth; camFrame.height = v.videoHeight;
+    camFrame.getContext('2d', { willReadFrequently: true }).drawImage(v, 0, 0);
+    // v4: primero el lector nativo (Chrome de Android, rápido); @zxing en cada cuadro si no hay nativo, o 1 de cada 3 si lo hay.
+    leerNativo(camFrame).then(function (hallado) {
+      if (!hallado && (!lectorNativo || camTick % 3 === 0)) { try { hallado = leerCuadroZX(); } catch (e) { hallado = null; } }
+      // En vivo, una lectura del nativo se confirma con otra igual en el cuadro siguiente (≤ 1,5 s) antes de mandarla.
+      if (hallado && hallado.nativo) {
+        var ahora = Date.now(), ok2 = camNativoPrevio && camNativoPrevio.t === hallado.texto && ahora - camNativoPrevio.ms < 1500;
+        camNativoPrevio = { t: hallado.texto, ms: ahora };
+        if (!ok2) { camOcupado = false; if (camStream) camTimer = setTimeout(leerCuadro, 40); return; }
+      }
+      camOcupado = false;
+      if (hallado) lecturaCamara(hallado.texto);
+      if (camStream) camTimer = setTimeout(leerCuadro, hallado ? 600 : (lectorNativo ? 60 : 120));
+    });
+  }
+  function pedirCamara() {
+    var md = navigator.mediaDevices;
+    if (!md || !md.getUserMedia) {
+      var err = new Error(window.isSecureContext === false ? 'la página no está en https' : 'este navegador no da acceso a la cámara');
+      err.name = 'SinCamara'; return Promise.reject(err);
+    }
+    var ideal = { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } };
+    return md.getUserMedia(ideal).catch(function (e) {
+      // Algunos Android no aceptan esas medidas o el modo «environment»: se reintenta con cualquier cámara.
+      // Un permiso denegado no se reintenta (daría lo mismo).
+      if (e && (e.name === 'OverconstrainedError' || e.name === 'ConstraintNotSatisfiedError' || e.name === 'NotFoundError' || e.name === 'NotReadableError' || e.name === 'AbortError'))
+        return md.getUserMedia({ audio: false, video: true });
+      throw e;
+    });
+  }
+  function estadoPermiso() {
+    try {
+      if (!navigator.permissions || !navigator.permissions.query) return Promise.resolve('');
+      return navigator.permissions.query({ name: 'camera' }).then(function (s) { return s.state; }, function () { return ''; });
+    } catch (e) { return Promise.resolve(''); }
+  }
+  function mostrarAbrirEnChrome() {
+    var a = document.getElementById('ayudaCam');
+    a.innerHTML = '<a class="btn" id="lnkChrome" style="display:block;background:#1f9d55;margin-top:6px;text-decoration:none" href="' +
+      esc(linkAbrirEnChrome()) + '">Abrir en Chrome</a>' +
+      '<span style="display:block;margin-top:4px">Estás dentro de WhatsApp u otra app: ahí la cámara en vivo no anda. Tocá el botón verde (o ⋮ → «Abrir en Chrome») y permití la cámara.</span>';
   }
   function abrirCamara() {
     desbloquearAudio();
@@ -570,7 +686,8 @@
       '<div style="position:absolute;left:4%;right:4%;top:30%;height:40%;border:3px solid #22c55e;border-radius:10px;pointer-events:none"></div>' +
       '<div style="position:absolute;left:0;right:0;bottom:8px;text-align:center;color:#fff;font-size:14px;text-shadow:0 1px 3px #000">Código de barras dentro del recuadro, a 10–15 cm</div></div>';
     btn.textContent = 'Abriendo cámara…';
-    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } })
+    // getUserMedia se pide enseguida, dentro del toque (Chrome y Safari muestran el cartel de permiso).
+    pedirCamara()
       .then(function (st) {
         camStream = st;
         var v = document.getElementById('vidLive'); v.srcObject = st;
@@ -583,8 +700,14 @@
       })
       .catch(function (e) {
         cerrarCamara();
-        var m = String(e && ((e.name || '') + ' ' + (e.message || e)));
-        mostrar({ color: 'rojo', titulo: 'No se pudo abrir la cámara en vivo', detalle: 'Revisá el permiso de cámara de Safari. (' + m + ')' });
+        var nombre = (e && e.name) || '';
+        var m = String(e && ((e.name || '') + ': ' + (e.message || e)));
+        estadoPermiso().then(function (st) {
+          var diag = (esAndroid ? 'Android' : esIOS ? 'iPhone' : 'compu') + ' · ' + nombreNavegador() + (st ? ' · permiso: ' + st : '');
+          mostrar({ color: 'rojo', titulo: 'No se pudo abrir la cámara en vivo',
+                    detalle: ayudaCamara(nombre) + ' Mientras tanto usá «Sacar foto de la etiqueta» o tipeá el número. (' + m + ' · ' + diag + ')' });
+          if (esAndroid && enAppInterna) mostrarAbrirEnChrome();
+        });
       });
   }
 
@@ -617,8 +740,20 @@
     if (h) {   // permite configurar con un link: …/index.html#api=<URL /exec>&clave=<clave>
       var q = {}; h.split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
       if (q.api) { try { localStorage.setItem('escanerApi', JSON.stringify({ url: q.api, clave: q.clave || '' })); } catch (e) {} }
-      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+      // v4: dentro de WhatsApp u otra app NO se limpia el link, así «⋮ → Abrir en Chrome» lleva la configuración.
+      if (!enAppInterna) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
     }
+    // v4: configuración que llega desde el botón «Abrir en Chrome» (?cfg=…): se guarda y se limpia la dirección.
+    var mCfg = /[?&]cfg=([^&]+)/.exec(location.search);
+    if (mCfg) {
+      try {
+        var cc0 = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(mCfg[1])))));
+        if (cc0 && /^https:\/\//.test(cc0.url || '')) localStorage.setItem('escanerApi', JSON.stringify({ url: cc0.url, clave: cc0.clave || '' }));
+      } catch (e) {}
+      try { history.replaceState(null, '', location.pathname); } catch (e) {}
+    }
+    // v4: Android dentro de WhatsApp u otra app → avisar de entrada y ofrecer «Abrir en Chrome».
+    if (esAndroid && enAppInterna) mostrarAbrirEnChrome();
     var c0 = cfgApi() || {};
     var cfg = document.getElementById('config');
     if (!window.__simular) cfg.classList.toggle('oculto', !!c0.url);
